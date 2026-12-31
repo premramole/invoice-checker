@@ -13,3 +13,5 @@ The 7 test invoice files below were **generated with Claude** (they are syntheti
 | 07_two_pages.pdf | Two-page invoice | Passed on first upload; duplicate on re-upload | Nothing seen | Read the verdict |
 | Edit 01: Ltd to Limited, Re-check | Vendor name variation | Ready to approve | Missed the duplicate | Edited the field in the live app; did not approve |
 | Edit 01: BW-1042 to BW1042, Re-check | Number format variation | Ready to approve | Missed the duplicate | Edited the field in the live app; did not approve |
+
+**Update after fix:** Normalized duplicate matching was added in `src/lib/normalize.ts` and `src/lib/db.ts` (ignoring case, spaces, punctuation, and whole words `Ltd`/`Limited` in vendor names, and ignoring case, spaces, and dashes in invoice numbers, for both check and approve). Read-only retests against the existing approved Neon rows passed for all 7 test cases, including `Brightway Office Supplies Limited` + `BW-1042` (matched row `#1`) and `Brightway Office Supplies Ltd` + `BW1042` (matched row `#1`), without approving anything new.

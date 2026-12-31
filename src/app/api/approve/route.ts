@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { insertApprovedInvoice, isDatabaseConfigured } from "@/lib/db";
+import {
+  DuplicateInvoiceError,
+  insertApprovedInvoice,
+  isDatabaseConfigured,
+} from "@/lib/db";
 import { evaluateInvoice, normalizeInvoice } from "@/lib/evaluate";
 
 export async function POST(request: Request) {
@@ -60,6 +64,15 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (err) {
+    if (err instanceof DuplicateInvoiceError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+        },
+        { status: 409 },
+      );
+    }
+
     const pgCode = (err as { code?: string })?.code;
     if (pgCode === "23505") {
       return NextResponse.json(

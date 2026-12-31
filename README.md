@@ -21,7 +21,7 @@ These are summarized from [QUESTIONS_AND_ASSUMPTIONS.md](./QUESTIONS_AND_ASSUMPT
 - **Required fields:** `vendor`, `invoiceNumber`, `invoiceDate`, and `total` must be present. `dueDate`, `currency`, `subtotal`, `tax`, and line items are optional unless needed to check math.
 - **Rounding tolerance:** Totals and line-item math allow a difference of up to `0.01` (`MONEY_TOLERANCE = 0.01` in `src/lib/checks.ts`).
 - **Date rules:** Dates must be valid `YYYY-MM-DD` calendar dates (evaluated against the server's UTC date). Future invoice dates, invoice dates older than `365` days (`MAX_AGE_DAYS = 365`), and due dates earlier than the invoice date are flagged.
-- **Duplicate definition:** An invoice is treated as a duplicate when `LOWER(TRIM(vendor))` and `LOWER(TRIM(invoice_number))` match an already-approved row in Postgres.
+- **Duplicate definition:** An invoice is treated as a duplicate when the normalized vendor name (lowercase, ignoring punctuation, spaces, and whole words `Ltd`/`Limited`) and normalized invoice number (lowercase, ignoring spaces and dashes) match an already-approved row in Postgres.
 - **Human-in-the-loop approval:** A clerk reviews extracted fields beside the original document, edits mistakes if needed, clicks **Re-check**, and approves only when all checks pass. The server always re-runs all checks inside `POST /api/approve` before saving.
 - **Scope:** Single-workflow tool without a dashboard, sidebar, login system, or fake data.
 
@@ -42,9 +42,10 @@ These are summarized from [QUESTIONS_AND_ASSUMPTIONS.md](./QUESTIONS_AND_ASSUMPT
 - `src/components/InvoiceReview.tsx` — Side-by-side view: sticky original invoice preview on the left, verdict badge, reasons list, editable fields/line items, **Re-check**, and **Approve invoice** on the right.
 - `src/app/api/extract/route.ts` — Validates upload, sends file bytes to Gemini with a strict JSON schema (`temperature: 0`), normalizes the response, and runs `evaluateInvoice`.
 - `src/app/api/check/route.ts` — Re-runs rule checks and Postgres duplicate lookup on edited invoice fields.
-- `src/app/api/approve/route.ts` — Refuses approval if `DATABASE_URL` is missing (`503`), re-runs all checks server-side (`409` if not `ready`), inserts into Postgres, and catches unique-constraint conflicts (`23505`).
+- `src/app/api/approve/route.ts` — Refuses approval if `DATABASE_URL` is missing (`503`), re-runs all checks server-side (`409` if not `ready`), inserts into Postgres inside a transaction with an advisory lock on the normalized key, and returns `409` on duplicate conflicts (`DuplicateInvoiceError` or `23505`).
 - `src/lib/checks.ts` — Pure TypeScript rules (missing fields, negative amounts, line-item and subtotal/tax/total math, date checks).
-- `src/lib/db.ts` — Postgres pool helper (`pg`); auto-creates the `invoices` table and unique index `invoices_vendor_number_unique` on `(LOWER(TRIM(vendor)), LOWER(TRIM(invoice_number)))`. Uses SSL for non-local hosts and disables SSL for `localhost` / `127.0.0.1`.
+- `src/lib/normalize.ts` — Helper functions `normalizeVendor` (lowercase, ignores punctuation, spaces, and `Ltd`/`Limited`) and `normalizeInvoiceNumber` (lowercase, ignores spaces and dashes).
+- `src/lib/db.ts` — Postgres pool helper (`pg`); auto-creates the `invoices` table and checks duplicates with matching SQL regex expressions so already-approved rows are caught too. Uses SSL for non-local hosts and disables SSL for `localhost` / `127.0.0.1`.
 - `src/lib/evaluate.ts` — Normalizes invoice payloads, runs `runInvoiceChecks`, and checks Postgres for duplicates (honestly returning `Needs review` with `database_not_configured` or `database_error` if the DB is unavailable).
 - `src/lib/types.ts` — Shared TypeScript types.
 
@@ -78,7 +79,7 @@ These are summarized from [QUESTIONS_AND_ASSUMPTIONS.md](./QUESTIONS_AND_ASSUMPT
 - **No history or dashboard page:** Approved invoices are saved in Postgres, but there is no UI screen to browse, search, export, or reverse past approvals.
 - **No persistent file storage:** The invoice preview uses a temporary browser `blob:` URL (`URL.createObjectURL`). Only the extracted JSON fields and `file_name` string are saved in Postgres.
 - **No rate limiting:** `/api/extract`, `/api/check`, and `/api/approve` do not limit requests per IP or user.
-- **Strict duplicate matching:** Matches only `LOWER(TRIM(vendor))` + `LOWER(TRIM(invoice_number))`. Differences like `"Ltd"` vs `"Limited"` or `"INV-01"` vs `"INV-1"` are not caught as duplicates.
+- **Limited duplicate normalization:** Matching ignores case, spaces, punctuation, and `Ltd`/`Limited` in vendor names, plus case, spaces, and dashes in invoice numbers (and catches already-approved rows at both check and approve time). Other variations like `"Inc"`/`"Corp"`, spelling typos, leading zeros (`"INV-01"` vs `"INV-1"`), or same amount + date are not caught yet.
 - **Strict date format:** Dates must be `YYYY-MM-DD`; other formats returned by AI or entered manually are flagged as `invalid_date`.
 - **No tax-rate, currency, PO, or vendor allow-list checks:** Code checks arithmetic and dates only.
 - **Upload size limit on Vercel:** The app validates files up to 10 MB, but Vercel serverless functions enforce a smaller request body limit on free plans, so large files may be rejected by the platform before reaching `/api/extract`.
@@ -89,10 +90,11 @@ These are summarized from [QUESTIONS_AND_ASSUMPTIONS.md](./QUESTIONS_AND_ASSUMPT
 
 ## How I checked it works
 
-See [VERIFICATION_LOG.md](./VERIFICATION_LOG.md) for the test invoice table (`01_clean.pdf` through `07_two_pages.pdf`, generated with Claude). Actual results and findings are left blank there for me to fill in after running each file through the app.
+See [VERIFICATION_LOG.md](./VERIFICATION_LOG.md) for the recorded results from running the 7 synthetic test invoices (`01_clean.pdf` through `07_two_pages.pdf`, generated with Claude) and the two variation checks that originally missed duplicates before the normalization fix.
 
-Separately, during development and deployment checks:
+During development, fix verification, and deployment checks:
 - `npm run lint` and `npm run build` passed.
+- Unit tests for `normalizeVendor` / `normalizeInvoiceNumber` and read-only SQL tests against the existing approved Neon rows passed (catching `Ltd` vs `Limited`, punctuation/case/spaces, and `BW-1042` vs `BW1042` without approving anything new).
 - A live smoke check against `https://invoice-checker-delta.vercel.app/` verified `GET /` (`200`), `POST /api/check` against Neon Postgres (valid invoice returned `Ready to approve`; bad math + future date + reversed due date returned `Needs review`), and `POST /api/extract` with a generated test PDF (`200` with extracted fields and `Ready to approve`).
 - `POST /api/approve` was intentionally not called during the automated deploy check so the production Neon table stayed clean.
 
