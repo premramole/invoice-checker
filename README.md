@@ -114,4 +114,4 @@ During development, fix verification, and deployment checks:
 - Add automated unit and API integration tests (`npm test`) and rate limiting on `/api/extract`.
 - Add Purchase Order (PO) matching, approved vendor list checks, and configurable tax-rate/spending-limit rules.
 
-## Demo:
+## Demo:https://youtu.be/W9DfwdaFNho?si=29blsVQzxK2ihjLW
