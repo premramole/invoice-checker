@@ -87,7 +87,7 @@ These are summarized from [QUESTIONS_AND_ASSUMPTIONS.md](./QUESTIONS_AND_ASSUMPT
 - **Use made-up data only:** Uploaded invoices are sent to Gemini's free tier, so only synthetic/made-up invoices should be uploaded for now.
 - **No warning overrides:** A clerk cannot override a flagged warning — every issue must be resolved and re-checked before **Approve invoice** is enabled, and `POST /api/approve` rejects non-`ready` invoices with `409`.
 - **No automated test suite in the repo:** There is no `npm test` script in `package.json`.
-
+- A misspelled vendor name (for example "Limted") still gets past the duplicate check. Next step: warn when the amount and date match an approved invoice, even if the name differs.
 ## How I checked it works
 
 See [VERIFICATION_LOG.md](./VERIFICATION_LOG.md) for the recorded results from running the 7 synthetic test invoices (`01_clean.pdf` through `07_two_pages.pdf`, generated with Claude) and the two variation checks that originally missed duplicates before the normalization fix.
